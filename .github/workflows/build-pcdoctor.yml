@@ -1,0 +1,33 @@
+name: Build PC DOCTOR
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'PCDOCTOR/**'
+      - '.github/workflows/build-pcdoctor.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: PCDOCTOR
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test startup
+        shell: powershell
+        run: .\build.ps1 -SmokeTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PC-DOCTOR-Windows
+          path: |
+            PCDOCTOR/dist/PC DOCTOR.exe
+            PCDOCTOR/dist/PC DOCTOR.exe.config
+            PCDOCTOR/dist/USER-GUIDE.txt
+          if-no-files-found: error

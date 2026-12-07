@@ -1,0 +1,37 @@
+{
+  "character": {
+    "name": "Алина",
+    "age": 26,
+    "type": "Вымышленный взрослый персонаж, не врач",
+    "outfit": "Бирюзовый спортивный топ и тёмно-зелёные лосины"
+  },
+  "exerciseArtwork": {
+    "neck_turn": "alina_neck_turn",
+    "neck_tilt": "alina_neck_tilt",
+    "shoulder_roll": "alina_shoulders",
+    "chest_open": "alina_chest",
+    "seated_twist": "alina_twist",
+    "back_extend": "alina_reach",
+    "pelvis_tilt": "alina_pelvis",
+    "wrist_circle": "alina_hands",
+    "finger_open": "alina_hands",
+    "ankle_circle": "alina_ankle",
+    "walk": "alina_walk",
+    "stand_reach": "alina_reach"
+  },
+  "animatedExercises": [
+    "neck_tilt",
+    "shoulder_roll",
+    "stand_reach"
+  ],
+  "anatomyIllustrations": [
+    "spine_cartoon",
+    "spine_disc",
+    "spine_bulge",
+    "spine_muscles",
+    "spine_bone",
+    "spine_mobility"
+  ],
+  "note": "ИИ-иллюстрации, условные схемы, медицинская верификация не проводилась.",
+  "animation": "Непрерывные автоматические петли на составных слоях оригинальной иллюстрации Алины: наклоны головы, круги плечами (условная малая траектория), потягивание стоя. Без кнопок управления анимацией. Остальные упражнения — статичные схемы. При отключённых анимациях — неподвижная схема."
+}

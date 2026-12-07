@@ -1,0 +1,2 @@
+# Optional. If unavailable, the app runs without automatic media reactions.
+winsdk==1.0.0b10

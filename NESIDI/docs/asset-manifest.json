@@ -1,0 +1,177 @@
+[
+  {
+    "file": "app/src/main/res/drawable-nodpi/atlas_back.webp",
+    "bytes": 67458,
+    "sha256": "f34bc4f939852e6fe4f6aa1703a8614495903bd03cc9bd17cbf9ad8621b13507",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/atlas_front.webp",
+    "bytes": 71732,
+    "sha256": "e3a936843e1d2a6620bdad20e3f2d4eb9b70c1a7b86289edd23e48bc081eb790",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_ankle_circle.webp",
+    "bytes": 25740,
+    "sha256": "0372f49f5e3c218b2616a2ef0dffd49f717fce872d2a6a7e2c14807999ece4c1",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_back_extend.webp",
+    "bytes": 22418,
+    "sha256": "b2c92114587d53ffedf23d357a8e9a92b7638fb98f0b81863c956a6613a7b816",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_chest_open.webp",
+    "bytes": 27888,
+    "sha256": "ae04ab6cd158dd3f0d22383e2a80b5b96ed03dccbac15ae21482505663adcdca",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_finger_open.webp",
+    "bytes": 28174,
+    "sha256": "b4e1b77f956728212259e6fa216a3ede0225d7fc8cfd3fa3e2eb699513fb89e5",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_neck_tilt.webp",
+    "bytes": 31306,
+    "sha256": "c92a34912e7bd5235082cdb03b67afc7c334b48292e79ea5f8c3c9a2733d7737",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_neck_turn.webp",
+    "bytes": 32068,
+    "sha256": "d88b6dd2bf1a3d3d94717f52a6f4bc390c9453aca9407d12aa6891372c562e38",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_pelvis_tilt.webp",
+    "bytes": 24308,
+    "sha256": "bab283517888d235ca5624c1f5282f384130e2b0131acd78b9fd7c8b186ff86c",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_seated_twist.webp",
+    "bytes": 25014,
+    "sha256": "90621ce58229215c4339ee32d6b518d2e43021edac971028a722dada9bfc92df",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_shoulder_roll.webp",
+    "bytes": 32036,
+    "sha256": "368541163c141c0496d6b3fccaf998f87928a78d0e4e07ca81f3f1f7039b0ceb",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_stand_reach.webp",
+    "bytes": 15730,
+    "sha256": "ad78854ed29d263a7d235cc92fda8ae90ab1373009a4681c66c4fdf02640ccc1",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_walk.webp",
+    "bytes": 20302,
+    "sha256": "3b3d78794a531c2d477033bdc706b75c9def009ed4e1c5f3a2ba5e5af9b591b4",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/ex_wrist_circle.webp",
+    "bytes": 23570,
+    "sha256": "e400622947add84c4e5eda399d51d56a8d9a31e6f743db77e98d3b299cff0b01",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_break.webp",
+    "bytes": 35740,
+    "sha256": "65dabbc7faf37dab924723b19ca6726640686c2d979bf1f05fde826012b17f56",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_breathing.webp",
+    "bytes": 42682,
+    "sha256": "0685fa34ebb9318d5a760147f10e5a3e54d0f674f01b8b8b849312653a7eaf12",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_desk.webp",
+    "bytes": 38262,
+    "sha256": "a289a790518e932fde35a39d246f1f028053fa9621ffd629264758ad1a37beb2",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_disc.webp",
+    "bytes": 52854,
+    "sha256": "09a8a68e76dc2efa81bf4c83c21fab025d7e9e96044b654e27436fa179d3e82f",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_feet.webp",
+    "bytes": 48054,
+    "sha256": "67e7133eea19a6feb8b34965e8fb94d5ea34f67ffe5992b447fb991d61238bb7",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_neck.webp",
+    "bytes": 56078,
+    "sha256": "65b1d83f949602763b2bf9e44b25dfa19f8880a59b31517ee5dd0f0f49b91760",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_spine.webp",
+    "bytes": 17362,
+    "sha256": "22c1f26fc9ac264d36eaf7447c731d67d490595f87236e60a43d9e29d4247a4f",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/guide_wrists.webp",
+    "bytes": 35022,
+    "sha256": "2b6ae34d345942a3c3a88eb2488ce38da10c13b4d2fff9a129f5bf062a630750",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/hero_stretch.webp",
+    "bytes": 52466,
+    "sha256": "e98b4bc3288aef72eae3fd8a866342008c8f17954c0754560d2f94e99b6c5adf",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/thoracic_back.webp",
+    "bytes": 131784,
+    "sha256": "468a74147babf9b946fdb64aba03bf17108240e752d58b08dc04f1594e929825",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  },
+  {
+    "file": "app/src/main/res/drawable-nodpi/thoracic_front.webp",
+    "bytes": 118900,
+    "sha256": "60ead0c89e69500f35fe07cc47ac824c8cd9dca50d4d903e0de49875568fde04",
+    "origin": "AI-generated; see ATTRIBUTION.md",
+    "medical_verification": false
+  }
+]

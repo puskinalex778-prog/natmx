@@ -1,0 +1,1 @@
+UI 2.1 PASS: GIF on/off, reduced motion, countdown, notification controls and event payload (mock Android), second signal, personal reminder, persistent checklist. Real Android delivery is not tested.
