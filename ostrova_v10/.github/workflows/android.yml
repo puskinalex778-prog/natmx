@@ -1,0 +1,113 @@
+name: Build Android APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  GODOT_VERSION: '4.6.2'
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate source and assets
+        run: python3 tools/verify_package.py
+      - name: Rebuild and validate content
+        run: |
+          cd tools/content
+          python3 build_content.py
+          python3 validate_content.py
+          python3 -c "import json; d=json.load(open('../../docs/validation_report.json')); assert not d['errors'], d['errors']"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Android SDK packages
+        run: sdkmanager "platform-tools" "build-tools;35.0.1" "platforms;android-35"
+      - name: Download Godot and export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
+          wget --tries=3 --timeout=60 -q "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -O godot.zip
+          wget --tries=3 --timeout=60 -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -O templates.tpz
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q templates.tpz -d templates-unpacked
+          mv templates-unpacked/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+      - name: Prepare debug signing key
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/debug.keystore"
+          else
+            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+      - name: Editor settings
+        run: |
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.6.tres" <<EOT
+          [gd_resource type="EditorSettings" format=3]
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/debug_keystore = "$RUNNER_TEMP/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOT
+      - name: Import resources and check scripts
+        run: |
+          mkdir -p reports
+          timeout 180 ./godot --headless --path project --editor --import 2>&1 | tee reports/import.log
+          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|ERROR:' reports/import.log; then exit 1; fi
+      - name: Unit tests
+        run: |
+          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-unit" timeout 240 ./godot --headless --path project res://tests/unit_tests.tscn 2>&1 | tee reports/unit.log
+          grep -q 'failed 0' reports/unit.log
+          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' reports/unit.log; then exit 1; fi
+      - name: Regression tests v9
+        run: |
+          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-v9" timeout 180 ./godot --headless --path project res://tests/regression_v9.tscn 2>&1 | tee reports/regression-v9.log
+          grep -q 'V9 REGRESSIONS:.*failed 0' reports/regression-v9.log
+          if grep -E 'SCRIPT ERROR|Parse Error|V9 FAIL:' reports/regression-v9.log; then exit 1; fi
+      - name: Regression tests v10
+        run: |
+          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-v10" timeout 180 ./godot --headless --path project res://tests/regression_v10.tscn 2>&1 | tee reports/regression-v10.log
+          grep -q 'V10 REGRESSIONS:.*failed 0' reports/regression-v10.log
+          if grep -E 'SCRIPT ERROR|Parse Error|V10 FAIL:' reports/regression-v10.log; then exit 1; fi
+      - name: Export test APK
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          mkdir -p project/build
+          ./godot --headless --path project --export-debug Android build/ostrova-znaniy-v10.apk 2>&1 | tee reports/export.log
+          test -s project/build/ostrova-znaniy-v10.apk
+          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose project/build/ostrova-znaniy-v10.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ostrova-znaniy-v10-debug-apk
+          path: project/build/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: validation-and-test-reports
+          path: |
+            reports/
+            docs/validation_report.json
+            docs/package_check.json
+            docs/music-v10.json

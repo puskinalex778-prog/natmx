@@ -1,0 +1,816 @@
+--- v8/.github/workflows/android.yml
++++ v9/.github/workflows/android.yml
+@@ -2,51 +2,106 @@
+ on:
+   push:
+   workflow_dispatch:
++permissions:
++  contents: read
++concurrency:
++  group: android-${{ github.ref }}
++  cancel-in-progress: true
+ env:
+-  GODOT_VERSION: 4.6.2
++  GODOT_VERSION: '4.6.2'
+ jobs:
+   apk:
+-    runs-on: ubuntu-latest
++    runs-on: ubuntu-24.04
++    timeout-minutes: 30
+     steps:
+       - uses: actions/checkout@v4
++      - uses: actions/setup-python@v5
++        with:
++          python-version: '3.12'
++      - name: Validate source and assets
++        run: python3 tools/verify_package.py
++      - name: Rebuild and validate content
++        run: |
++          cd tools/content
++          python3 build_content.py
++          python3 validate_content.py
++          python3 -c "import json; d=json.load(open('../../docs/validation_report.json')); assert not d['errors'], d['errors']"
+       - uses: actions/setup-java@v4
+-        with: { distribution: temurin, java-version: '17' }
++        with:
++          distribution: temurin
++          java-version: '17'
+       - uses: android-actions/setup-android@v3
+-      - name: SDK packages
+-        run: sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
++      - name: Android SDK packages
++        run: sdkmanager "platform-tools" "build-tools;35.0.1" "platforms;android-35"
+       - name: Download Godot and export templates
++        shell: bash
+         run: |
+-          wget -q https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip
+-          wget -q https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz
+-          unzip -q Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip && mv Godot_v${GODOT_VERSION}-stable_linux.x86_64 godot
+-          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable
+-          unzip -q Godot_v${GODOT_VERSION}-stable_export_templates.tpz -d tpl
+-          mv tpl/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.stable/
+-      - name: Test debug keystore (НЕ для публикации)
+-        run: keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
++          set -euo pipefail
++          base="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable"
++          wget --tries=3 --timeout=60 -q "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -O godot.zip
++          wget --tries=3 --timeout=60 -q "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -O templates.tpz
++          unzip -q godot.zip
++          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
++          chmod +x godot
++          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
++          unzip -q templates.tpz -d templates-unpacked
++          mv templates-unpacked/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
++      - name: Prepare debug signing key
++        env:
++          DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
++        run: |
++          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
++            printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/debug.keystore"
++          else
++            keytool -genkeypair -keystore "$RUNNER_TEMP/debug.keystore" -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
++          fi
+       - name: Editor settings
+         run: |
+-          mkdir -p ~/.config/godot
+-          cat > ~/.config/godot/editor_settings-4.6.tres <<EOT
++          mkdir -p "$HOME/.config/godot"
++          cat > "$HOME/.config/godot/editor_settings-4.6.tres" <<EOT
+           [gd_resource type="EditorSettings" format=3]
+           [resource]
+-          export/android/android_sdk_path = "$ANDROID_SDK_ROOT"
++          export/android/android_sdk_path = "$ANDROID_HOME"
+           export/android/java_sdk_path = "$JAVA_HOME"
+-          export/android/debug_keystore = "$GITHUB_WORKSPACE/debug.keystore"
++          export/android/debug_keystore = "$RUNNER_TEMP/debug.keystore"
+           export/android/debug_keystore_user = "androiddebugkey"
+           export/android/debug_keystore_pass = "android"
+           EOT
+-      - name: Content check (банк заданий, ошибок должно быть 0)
+-        run: cd tools/content && python3 build_content.py && python3 validate_content.py | tail -3 && python3 -c "import json,sys; d=json.load(open('../../docs/validation_report.json')); sys.exit(1 if d['errors'] else 0)"
+-      - name: Export APK
++      - name: Import resources and check scripts
++        run: |
++          mkdir -p reports
++          timeout 180 ./godot --headless --path project --editor --import 2>&1 | tee reports/import.log
++          if grep -E 'SCRIPT ERROR|Parse Error|Failed to load script|ERROR:' reports/import.log; then exit 1; fi
++      - name: Unit tests
++        run: |
++          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-unit" timeout 240 ./godot --headless --path project res://tests/unit_tests.tscn 2>&1 | tee reports/unit.log
++          grep -q 'failed 0' reports/unit.log
++          if grep -E 'SCRIPT ERROR|Parse Error|FAIL:' reports/unit.log; then exit 1; fi
++      - name: Regression tests v9
++        run: |
++          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-v9" timeout 180 ./godot --headless --path project res://tests/regression_v9.tscn 2>&1 | tee reports/regression-v9.log
++          grep -q 'V9 REGRESSIONS:.*failed 0' reports/regression-v9.log
++          if grep -E 'SCRIPT ERROR|Parse Error|V9 FAIL:' reports/regression-v9.log; then exit 1; fi
++      - name: Export test APK
+         env:
+-          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
++          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+           GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+         run: |
+-          cd project && mkdir -p build
+-          ../godot --headless --import || true
+-          ../godot --headless res://tests/unit_tests.tscn
+-          ../godot --headless --export-debug "Android" build/ostrova-znaniy.apk
++          mkdir -p project/build
++          ./godot --headless --path project --export-debug Android build/ostrova-znaniy-v9.apk 2>&1 | tee reports/export.log
++          test -s project/build/ostrova-znaniy-v9.apk
++          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose project/build/ostrova-znaniy-v9.apk
+       - uses: actions/upload-artifact@v4
+-        with: { name: ostrova-znaniy-apk, path: project/build/*.apk }
++        with:
++          name: ostrova-znaniy-v9-debug-apk
++          path: project/build/*.apk
++          if-no-files-found: error
++      - uses: actions/upload-artifact@v4
++        if: always()
++        with:
++          name: validation-and-test-reports
++          path: |
++            reports/
++            docs/validation_report.json
++            docs/package_check.json
+--- v8/check.sh
++++ v9/check.sh
+@@ -1,8 +1,12 @@
+-#!/bin/bash
+-# Проверка разбора всех скриптов
+-G=/home/claude/tools/Godot_v4.6.2-stable_linux.x86_64
+-cd /home/claude/game/project
+-for f in $(find scripts tests -name "*.gd" 2>/dev/null | sort); do
+-  out=$(timeout 60 $G --headless --path . --check-only --script "res://$f" 2>&1 | grep -E "SCRIPT ERROR|Parse Error|at: " | grep -v "Failed to compile depended" | head -6)
+-  if [ -n "$out" ]; then echo "== $f"; echo "$out"; fi
+-done
++#!/usr/bin/env bash
++set -euo pipefail
++cd "$(dirname "$0")"
++python3 tools/verify_package.py
++(cd tools/content && python3 build_content.py && python3 validate_content.py)
++python3 -c "import json; assert not json.load(open('docs/validation_report.json'))['errors']"
++GODOT_BIN="${GODOT_BIN:-godot}"
++"$GODOT_BIN" --headless --path project --editor --import
++TEST_DATA="$(mktemp -d)"
++trap 'rm -rf "$TEST_DATA"' EXIT
++XDG_DATA_HOME="$TEST_DATA/unit" "$GODOT_BIN" --headless --path project res://tests/unit_tests.tscn
++XDG_DATA_HOME="$TEST_DATA/v9" "$GODOT_BIN" --headless --path project res://tests/regression_v9.tscn
+--- v8/project/export_presets.cfg
++++ v9/project/export_presets.cfg
+@@ -23,8 +23,8 @@
+ architectures/arm64-v8a=true
+ architectures/x86=false
+ architectures/x86_64=false
+-version/code=4
+-version/name="1.3.0"
++version/code=5
++version/name="1.4.0"
+ package/unique_name="ru.ostrova.znaniy"
+ package/name="Острова Знаний"
+ package/signed=true
+--- v8/project/project.godot
++++ v9/project/project.godot
+@@ -5,7 +5,7 @@
+ 
+ config/name="Острова Знаний"
+ config/description="Обучающая игра для 2–4 классов"
+-config/version="1.0.0"
++config/version="1.4.0"
+ run/main_scene="res://scenes/main.tscn"
+ config/features=PackedStringArray("4.6", "GL Compatibility")
+ config/icon="res://icon.svg"
+@@ -39,7 +39,8 @@
+ 
+ [input_devices]
+ 
+-pointing/emulate_touch_from_mouse=true
++pointing/emulate_touch_from_mouse=false
++pointing/emulate_mouse_from_touch=true
+ pointing/android/enable_pan_and_scale_gestures=false
+ 
+ [rendering]
+--- v8/project/scripts/art/character_view.gd
++++ v9/project/scripts/art/character_view.gd
+@@ -32,6 +32,15 @@
+ var _next_blink = 2.4
+ var _state_t = 0.0
+ var _sparkles: Array = []
++var _pose: Texture2D
++var _previous_pose: Texture2D
++var _pose_mix = 1.0
++var _visual_root = Vector2.ZERO
++var _visual_rot = 0.0
++var _visual_sq = Vector2.ONE
++var _smooth_weight = 1.0
++var _state_generation = 0
++var _next_idle = 5.0
+ 
+ 
+ func _init(k: String = "lumik", sz: Vector2 = Vector2(220, 260)) -> void:
+@@ -42,31 +51,51 @@
+ 
+ func _ready() -> void:
+ 	gui_input.connect(_on_input)
++	# Warm the four existing poses before the first animated frame.
++	for suffix in ["", "_happy", "_explain", "_support"]:
++		ArtLib.tex("characters/" + kind + suffix)
++	_pose = _pick_pose_tex()
++	_next_idle = randf_range(4.0, 7.0)
+ 
+ 
+ func _on_input(ev: InputEvent) -> void:
+ 	if (ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_LEFT) or (ev is InputEventScreenTouch and ev.pressed):
++		if state == "idle":
++			set_state("wave", 1.4)
+ 		tapped.emit()
+ 
+ 
+ func set_state(s: String, duration: float = 0.0) -> void:
+ 	state = s
+ 	_state_t = 0.0
++	_state_generation += 1
+ 	if s == "finish" or s == "happy":
+ 		_sparkles.clear()
+ 		for i in 12:
+ 			_sparkles.append({"a": randf() * TAU, "r": randf_range(0.3, 1.0), "s": randf_range(0.6, 1.2)})
+ 	if duration > 0.0 and is_inside_tree():
+-		var my = s
++		var generation = _state_generation
+ 		get_tree().create_timer(duration).timeout.connect(func():
+-			if is_instance_valid(self) and state == my:
++			if is_instance_valid(self) and _state_generation == generation:
+ 				set_state("idle"))
+ 
+ 
+ func _process(delta: float) -> void:
+ 	if not is_visible_in_tree():
+ 		return
+-	_t += delta
++	delta = minf(delta, 0.05)
++	_smooth_weight = 1.0 - exp(-12.0 * delta)
++	var wanted = _pick_pose_tex()
++	if wanted != _pose:
++		_previous_pose = _pose
++		_pose = wanted
++		_pose_mix = 0.0 if not Settings.reduce_motion else 1.0
++	_pose_mix = minf(1.0, _pose_mix + delta / 0.22)
++	_next_idle -= delta
++	if _next_idle <= 0.0 and state == "idle" and not talking and not Settings.reduce_motion:
++		_next_idle = randf_range(6.0, 10.0)
++		set_state(["look", "nod", "stretch"][randi() % 3], 1.8)
++	_t += 0.0 if Settings.reduce_motion else delta
+ 	_state_t += delta
+ 	_next_blink -= delta
+ 	if _next_blink <= 0.0:
+@@ -100,12 +129,12 @@
+ 	var shake_x = 0.0
+ 	var breathe_sq = Vector2.ONE
+ 	if state == "happy" or state == "finish":
+-		jump = -absf(sin(t * 7.5)) * 28.0 * a
++		jump = -(0.5 - 0.5 * cos(_state_t * 5.8)) * 22.0 * a
+ 		breathe_sq = Vector2(1.0 + 0.04 * sin(t * 15.0) * a, 1.0 - 0.04 * sin(t * 15.0) * a)
+ 	elif state == "support" and _state_t < 0.65:
+-		shake_x = sin(_state_t * 36.0) * 10.0 * (1.0 - _state_t / 0.65) * a
++		shake_x = sin(_state_t * 8.0) * 3.0 * (1.0 - _state_t / 0.65) * a
+ 	elif state == "walk":
+-		bob = -absf(sin(t * 9.5)) * 8.0 * a
++		bob = -(0.5 - 0.5 * cos(t * 9.5)) * 5.0 * a
+ 	else:
+ 		breathe_sq = Vector2(1.0 + 0.015 * sin(t * 1.85) * a, 1.0 - 0.015 * sin(t * 1.85) * a)
+ 
+@@ -114,8 +143,9 @@
+ 	var shadow_w = clampf(68.0 - absf(jump) * 0.65 - absf(bob) * 0.4, 34.0, 74.0)
+ 	_draw_ellipse(Vector2(shake_x * 0.5, -4), Vector2(shadow_w, 12), Color(0.08, 0.12, 0.35, 0.20))
+ 
+-	var root = Vector2(shake_x, bob + jump)
+-	var img = _pick_pose_tex()
++	_visual_root = _visual_root.lerp(Vector2(shake_x, bob + jump), _smooth_weight)
++	var root = _visual_root
++	var img = _pose
+ 	if img:
+ 		_draw_image(img, root, t, a)
+ 	else:
+@@ -134,12 +164,12 @@
+ 	if state == "happy" or state == "finish":
+ 		suffix = "_happy"
+ 	elif talking:
+-		suffix = "_explain" if fmod(_t, 0.44) < 0.26 else ""
++		suffix = "_explain"
+ 	elif state == "wave":
+-		suffix = "_explain" if fmod(_t, 0.72) < 0.42 else ""
+-	elif state == "explain":
+ 		suffix = "_explain"
+-	elif state == "support" or state == "think":
++	elif state in ["explain", "nod", "stretch"]:
++		suffix = "_explain"
++	elif state in ["support", "think", "look", "sleep"]:
+ 		suffix = "_support"
+ 	if suffix != "":
+ 		var pose_tex = ArtLib.tex("characters/" + kind + suffix)
+@@ -161,7 +191,17 @@
+ 			rot = sin(t * 4.2) * 0.045 * a
+ 			sq = Vector2(1.0 + 0.02 * sin(t * 6.0) * a, 1.0 - 0.02 * sin(t * 6.0) * a)
+ 		"think":
+-			rot = -0.055 + sin(t * 1.8) * 0.02 * a
++			rot = (-0.055 + sin(t * 1.8) * 0.02) * a
++		"nod":
++			extra_y = (0.5 - 0.5 * cos(_state_t * 6.0)) * 6.0 * a
++			rot = sin(_state_t * 3.0) * 0.025 * a
++		"look":
++			rot = sin(_state_t * 2.0) * 0.06 * a
++		"stretch":
++			sq = Vector2(1.0 - 0.025 * sin(_state_t * 1.8) * a, 1.0 + 0.04 * sin(_state_t * 1.8) * a)
++		"sleep":
++			rot = sin(t * 0.8) * 0.015 * a
++			sq = Vector2(1.0 + 0.01 * sin(t) * a, 1.0 - 0.01 * sin(t) * a)
+ 		"support":
+ 			rot = sin(t * 3.2) * 0.045 * a
+ 		"happy", "finish":
+@@ -171,11 +211,16 @@
+ 			rot = sin(t * 1.4) * 0.018 * a
+ 			sq = Vector2(1.0 + 0.018 * sin(t * 2.1) * a, 1.0 - 0.018 * sin(t * 2.1) * a)
+ 	if talking and state != "happy" and state != "finish":
+-		extra_y = -absf(sin(t * 9.0)) * 4.5 * a
++		extra_y = -(0.5 - 0.5 * cos(t * 6.0)) * 2.0 * a
+ 		rot += sin(t * 5.0) * 0.028 * a
+ 		sq *= Vector2(1.0 + 0.02 * sin(t * 11.0) * a, 1.0 - 0.02 * sin(t * 11.0) * a)
+-	draw_set_transform(base + (root + Vector2(0.0, extra_y)) * s, rot, Vector2(s * facing * sq.x, s * sq.y))
+-	ArtLib.draw_fit_bottom(self, img, Vector2(size.x / s * 1.05, 292), Vector2.ZERO, Color.WHITE)
++	_visual_rot = lerpf(_visual_rot, rot, _smooth_weight)
++	_visual_sq = _visual_sq.lerp(sq, _smooth_weight)
++	draw_set_transform(base + (root + Vector2(0.0, extra_y)) * s, _visual_rot, Vector2(s * facing * _visual_sq.x, s * _visual_sq.y))
++	var box = Vector2(size.x / s * 1.05, 278)
++	if _previous_pose and _pose_mix < 1.0:
++		ArtLib.draw_fit_bottom(self, _previous_pose, box, Vector2.ZERO, Color(1, 1, 1, 1.0 - _pose_mix))
++	ArtLib.draw_fit_bottom(self, img, box, Vector2.ZERO, Color(1, 1, 1, _pose_mix))
+ 	draw_set_transform(base, 0.0, Vector2(s * facing, s))
+ 
+ 
+@@ -325,7 +370,7 @@
+ 			pts.append(mc + Vector2(-cos(ang) * r * 0.22, sin(ang) * r * 0.22 - 3))
+ 		draw_colored_polygon(pts, Color("ff7a7a"))
+ 		draw_arc(mc + Vector2(0, -3), r * 0.22, 0.05, PI - 0.05, 12, mouth_col, 3.5, true)
+-	elif state == "support" or state == "think":
++	elif state in ["support", "think", "look", "sleep"]:
+ 		draw_line(mc + Vector2(-r * 0.12, 0), mc + Vector2(r * 0.12, -2), mouth_col, 3.5, true)
+ 	else:
+ 		var pts2 = PackedVector2Array([mc + Vector2(-r * 0.19, -2)])
+--- v8/project/scripts/core/achievements.gd
++++ v9/project/scripts/core/achievements.gd
+@@ -24,6 +24,21 @@
+ 	{"id": "subject_read", "icon": "📚", "title": "Хранитель сказок", "desc": "Пройди все темы литературного чтения своего класса"},
+ 	{"id": "story_end", "icon": "👑", "title": "Свет вернулся!", "desc": "Пройди весь сюжет своего класса"},
+ 	{"id": "days_3", "icon": "📅", "title": "Три дня подряд", "desc": "Занимайся три дня подряд"},
++	{"id": "answers_25", "icon": "📘", "title": "Первые открытия", "desc": "Дай 25 верных ответов с первой попытки", "reward": "book"},
++	{"id": "answers_100", "icon": "🚀", "title": "Разгон знаний", "desc": "Дай 100 верных ответов с первой попытки", "reward": "rocket"},
++	{"id": "answers_500", "icon": "🦉", "title": "Большая мудрость", "desc": "Дай 500 верных ответов с первой попытки", "reward": "owl"},
++	{"id": "chain_5", "icon": "🌈", "title": "Радуга ответов", "desc": "Ответь верно с первой попытки 5 раз подряд", "reward": "rainbow"},
++	{"id": "chain_10", "icon": "💠", "title": "Кристальная серия", "desc": "Ответь верно с первой попытки 10 раз подряд", "reward": "gem"},
++	{"id": "subjects_3", "icon": "🧭", "title": "Путешественник", "desc": "Пройди хотя бы одну тему по 3 предметам", "reward": "compass"},
++	{"id": "subjects_5", "icon": "🌍", "title": "Весь архипелаг", "desc": "Пройди хотя бы одну тему по всем 5 предметам", "reward": "globe"},
++	{"id": "perfect_3", "icon": "💎", "title": "Три кристалла", "desc": "Заверши 3 занятия от 10 заданий без ошибок и подсказок", "reward": "gem"},
++	{"id": "perfect_10", "icon": "👑", "title": "Корона знаний", "desc": "Заверши 10 занятий от 10 заданий без ошибок и подсказок", "reward": "crown"},
++	{"id": "sessions_10", "icon": "🏮", "title": "Свет знаний", "desc": "Заверши 10 занятий, решив не менее 60% заданий", "reward": "lantern"},
++	{"id": "sessions_30", "icon": "🏆", "title": "Кубок исследователя", "desc": "Заверши 30 занятий, решив не менее 60% заданий", "reward": "trophy"},
++	{"id": "days_7", "icon": "⭐", "title": "Неделя открытий", "desc": "Позанимайся не менее минуты в 7 разных днях", "reward": "star"},
++	{"id": "days_14", "icon": "🌈", "title": "Коллекционер дней", "desc": "Позанимайся не менее минуты в 14 разных днях", "reward": "rainbow"},
++	{"id": "comeback_5", "icon": "💚", "title": "Не сдаюсь!", "desc": "Исправь ответ после ошибки в 5 заданиях", "reward": "heart_gear"},
++	{"id": "stars_300", "icon": "👑", "title": "Золотой архипелаг", "desc": "Собери 300 звёзд", "reward": "crown"},
+ ]
+ 
+ 
+@@ -32,6 +47,70 @@
+ 		if a["id"] == id:
+ 			return a
+ 	return {"id": id, "icon": "🏅", "title": id, "desc": ""}
++
++
++static func reward_for(id: String) -> String:
++	var entry = info(id)
++	if entry.has("reward"):
++		return str(entry["reward"])
++	if id.begins_with("stars_"):
++		return "star"
++	if id.begins_with("fixer") or id == "break_taker":
++		return "heart_gear"
++	if id == "perfect":
++		return "gem"
++	if id.begins_with("subject_"):
++		return {"subject_read": "book", "subject_world": "globe", "subject_eng": "compass", "subject_math": "owl", "subject_rus": "book"}.get(id, "trophy")
++	if id == "story_end":
++		return "crown"
++	if id.begins_with("mult_"):
++		return "rocket"
++	return "lantern"
++
++
++static func progress_rules(pr: Dictionary) -> Dictionary:
++	# Pure function: can be boundary-tested without saving or creating profiles.
++	var correct = 0
++	var corrected = 0
++	var chain = 0
++	var best_chain = 0
++	for answer in pr.get("answers", []):
++		if answer.get("o", "") == "first":
++			correct += 1
++			chain += 1
++			best_chain = maxi(best_chain, chain)
++		else:
++			chain = 0
++		if answer.get("o", "") == "corrected":
++			corrected += 1
++	var perfect_count = 0
++	var sessions = 0
++	var subjects = {}
++	for session in pr.get("sessions", []):
++		var total = int(session.get("total", 0))
++		if total > 0 and int(session.get("solved", 0)) * 10 >= total * 6:
++			sessions += 1
++		if total >= 10 and int(session.get("first", 0)) == total:
++			perfect_count += 1
++	for grade in pr.get("grades", {}).values():
++		for topic in grade.get("topics", {}):
++			if grade["topics"][topic].get("status", "") == "done":
++				var parts = str(topic).split(".")
++				if parts.size() > 1:
++					subjects[parts[1]] = true
++	var days = 0
++	for minutes in pr.get("daily", {}).values():
++		if float(minutes) >= 1.0:
++			days += 1
++	return {
++		"answers_25": correct >= 25, "answers_100": correct >= 100, "answers_500": correct >= 500,
++		"chain_5": best_chain >= 5, "chain_10": best_chain >= 10,
++		"subjects_3": subjects.size() >= 3, "subjects_5": subjects.size() >= 5,
++		"perfect_3": perfect_count >= 3, "perfect_10": perfect_count >= 10,
++		"sessions_10": sessions >= 10, "sessions_30": sessions >= 30,
++		"days_7": days >= 7, "days_14": days >= 14,
++		"comeback_5": corrected >= 5, "stars_300": int(pr.get("stars", 0)) >= 300,
++	}
+ 
+ 
+ static func check_all() -> Array:
+@@ -70,6 +149,7 @@
+ 		if float(days.get(dkey, 0.0)) > 0.5:
+ 			streak += 1
+ 	rules["days_3"] = streak >= 3
++	rules.merge(progress_rules(pr))
+ 	for k in rules:
+ 		if rules[k] and Profiles.award(k):
+ 			got.append(k)
+--- v8/project/scripts/screens/achievements_screen.gd
++++ v9/project/scripts/screens/achievements_screen.gd
+@@ -9,7 +9,7 @@
+ 	var got: Dictionary = Profiles.progress()["achievements"]
+ 	root.add_child(UIKit.label("Получено %d из %d" % [got.size(), Achievements.LIST.size()], 24, Color.WHITE, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+ 	var grid = GridContainer.new()
+-	grid.columns = 3
++	grid.columns = 2 if get_viewport_rect().size.x < 1000 else 3
+ 	grid.add_theme_constant_override("h_separation", 14)
+ 	grid.add_theme_constant_override("v_separation", 14)
+ 	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+@@ -19,11 +19,19 @@
+ 		var p = UIKit.panel(Color(1, 1, 1, 0.96) if has else Color(1, 1, 1, 0.35), 22, 14)
+ 		p.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+ 		var v = UIKit.vbox(4)
+-		v.add_child(UIKit.label(a["icon"] if has else "🔒", 44, UIKit.C_TEXT, "body", HORIZONTAL_ALIGNMENT_CENTER))
++		var badge = TextureRect.new()
++		badge.texture = ArtLib.tex("rewards/" + Achievements.reward_for(a["id"]))
++		badge.custom_minimum_size = Vector2(96, 96)
++		badge.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
++		badge.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
++		badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
++		badge.modulate = Color.WHITE if has else Color(0.6, 0.6, 0.7, 0.65)
++		v.add_child(badge)
++		v.add_child(UIKit.label("Получено ✓" if has else "🔒 Пока закрыто", 16, UIKit.C_PRIMARY, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+ 		v.add_child(UIKit.label(a["title"], 22, UIKit.C_TEXT, "bold", HORIZONTAL_ALIGNMENT_CENTER))
+ 		v.add_child(UIKit.label(a["desc"], 17, UIKit.C_MUTED, "body", HORIZONTAL_ALIGNMENT_CENTER))
+ 		p.add_child(v)
+ 		grid.add_child(p)
+-		UIKit.pop_in.call_deferred(p, i * 0.03)
++		UIKit.pop_in.call_deferred(p, minf(i * 0.025, 0.2))
+ 		i += 1
+ 	root.add_child(UIKit.scroll(grid))
+--- v8/project/scripts/screens/break_screen.gd
++++ v9/project/scripts/screens/break_screen.gd
+@@ -144,7 +144,7 @@
+ 	text_lbl.text = st["x"]
+ 	left = float(st["s"])
+ 	caught = 0
+-	hero.set_state("idle" if st["pose"] in ["bend", "squat"] else st["pose"])
++	hero.set_state("sleep" if st["eye"] == "dark" else ("stretch" if st["pose"] in ["bend", "squat"] else st["pose"]))
+ 	hero.rotation = 0.0
+ 	hero.scale = Vector2.ONE
+ 	done_btn.disabled = true
+@@ -169,7 +169,7 @@
+ 			"bend":
+ 				hero.rotation = sin(t * 2.0) * 0.3
+ 			"squat":
+-				hero.scale = Vector2(1.0, 1.0 - absf(sin(t * 2.5)) * 0.22)
++				hero.scale = Vector2(1.0, 1.0 - (0.5 - 0.5 * cos(t * 2.5)) * 0.18)
+ 	var sz = eye_area.size
+ 	var c = sz * 0.5
+ 	match st["eye"]:
+--- v8/project/scripts/screens/main.gd
++++ v9/project/scripts/screens/main.gd
+@@ -4,6 +4,8 @@
+ 
+ var screen_host: Control
+ var overlay_host: Control
++var _achievement_queue: Array = []
++var _achievement_showing = false
+ 
+ 
+ func _ready() -> void:
+@@ -88,6 +90,18 @@
+ 
+ 
+ func _on_achievement(id: String) -> void:
++	_achievement_queue.append(id)
++	if not _achievement_showing:
++		_show_next_achievement()
++
++
++func _show_next_achievement() -> void:
++	if _achievement_queue.is_empty():
++		_achievement_showing = false
++		return
++	_achievement_showing = true
++	var id: String = _achievement_queue.pop_front()
+ 	var a = Achievements.info(id)
+ 	Audio.sfx("achievement")
+-	UIKit.toast(overlay_host, "%s  Достижение: %s" % [a["icon"], a["title"]], Color("7048e8"), 3.0)
++	UIKit.toast(overlay_host, "%s  Достижение: %s" % [a["icon"], a["title"]], Color("7048e8"), 2.6)
++	get_tree().create_timer(3.1).timeout.connect(_show_next_achievement)
+--- v8/project/scripts/screens/map_screen.gd
++++ v9/project/scripts/screens/map_screen.gd
+@@ -32,11 +32,12 @@
+ 	_build_islands()
+ 	_build_hud()
+ 	if params.get("intro", false) and Profiles.grade_data()["story_step"] == 0:
++		params["intro"] = false
+ 		get_tree().create_timer(0.6).timeout.connect(_open_story)
+ 
+ 
+ func _open_story() -> void:
+-	if is_instance_valid(self) and is_inside_tree():
++	if is_instance_valid(self) and is_inside_tree() and Router.current_screen() == self:
+ 		Router.go("story")
+ 
+ 
+--- v8/project/scripts/screens/story_screen.gd
++++ v9/project/scripts/screens/story_screen.gd
+@@ -57,9 +57,7 @@
+ 	var h = UIKit.hbox(12)
+ 	h.add_child(UIKit.spacer())
+ 	var skip = UIKit.button("Пропустить ⏭", Color("868e96"), 20, Vector2(200, 64))
+-	skip.pressed.connect(func():
+-		li = lines.size() - 1
+-		_show_line())
++	skip.pressed.connect(_skip)
+ 	h.add_child(skip)
+ 	next_btn = UIKit.button("Дальше →", UIKit.C_PRIMARY, 26, Vector2(240, 70))
+ 	next_btn.pressed.connect(_advance)
+@@ -101,6 +99,11 @@
+ 	UIKit.pop_in(text_lbl)
+ 
+ 
++func _skip() -> void:
++	li = lines.size() - 1
++	_advance()
++
++
+ func _advance() -> void:
+ 	if li < lines.size() - 1:
+ 		li += 1
+--- v8/project/scripts/screens/welcome_screen.gd
++++ v9/project/scripts/screens/welcome_screen.gd
+@@ -5,6 +5,8 @@
+ var step = 0
+ var data = {"grade": 2, "name": "", "gender": "", "avatar": "kid_a", "device": "tablet"}
+ var adding = false
++var _finishing = false
++var _skip_intro = false
+ var _panel: VBoxContainer
+ var _lumik: CharacterView
+ var _name_label: Label
+@@ -30,6 +32,12 @@
+ 	card.add_child(UIKit.scroll(_panel))
+ 	h.add_child(card)
+ 	root.add_child(h)
++	var skip = UIKit.button("Пропустить знакомство →", Color("5a5f8a"), 22, Vector2(340, 62))
++	skip.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
++	skip.pressed.connect(func():
++		_skip_intro = true
++		_finish())
++	root.add_child(skip)
+ 	_show()
+ 
+ 
+@@ -229,6 +237,9 @@
+ 
+ 
+ func _finish() -> void:
++	if _finishing:
++		return
++	_finishing = true
+ 	Settings.device = data["device"]
+ 	Settings.onboarding_done = true
+ 	Settings.save()
+@@ -236,4 +247,4 @@
+ 	Profiles.create_profile(data["name"], data["gender"] if data["gender"] != "" else "boy", data["avatar"], data["grade"])
+ 	Profiles.select(Profiles.current_id())
+ 	Audio.sfx("levelup")
+-	Router.reset_to("map", {"intro": true})
++	Router.reset_to("map", {"intro": not _skip_intro})
+--- v8/project/scripts/tasks/fix_view.gd
++++ v9/project/scripts/tasks/fix_view.gd
+@@ -6,6 +6,7 @@
+ var _opts_box: HFlowContainer
+ var _repl = ""
+ var _opt_buttons = {}
++var _context_label: Label
+ 
+ 
+ func build() -> void:
+@@ -32,6 +33,9 @@
+ 		ob.pressed.connect(func(): _pick_repl(val))
+ 		_opts_box.add_child(ob)
+ 		_opt_buttons[val] = ob
++	_context_label = UIKit.label("", 23, UIKit.C_OK, "bold", HORIZONTAL_ALIGNMENT_CENTER)
++	_context_label.visible = false
++	add_child(_context_label)
+ 	add_child(make_check_button())
+ 
+ 
+@@ -59,6 +63,8 @@
+ 		return
+ 	locked = true
+ 	var ok = AnswerChecker.check_fix(task, _picked, _repl)
++	if ok:
++		_show_corrected()
+ 	var given = "«%s» → «%s»" % [task["tokens"][_picked] if _picked >= 0 else "?", _repl]
+ 	submitted.emit(ok, given)
+ 
+@@ -71,10 +77,19 @@
+ 	check_btn.disabled = true
+ 
+ 
++func _show_corrected() -> void:
++	var w = int(task.get("wrong", 0))
++	var context: Array = task.get("highlight_context", [w])
++	for j in _tokens.size():
++		_tokens[j].text = str(task.get("answer", "")) if j == w else str(task["tokens"][j])
++		UIKit.set_chip_style(_tokens[j], UIKit.C_OK_L if j in context else Color("fffdf5"), UIKit.C_TEXT, UIKit.C_OK if j in context else Color("ffe066"))
++	if context.size() == 2 and int(context[0]) >= 0 and int(context[1]) < _tokens.size():
++		_context_label.text = "%s → %s" % [_tokens[int(context[0])].text, _tokens[int(context[1])].text]
++		_context_label.visible = true
++	_opts_box.visible = false
++	check_btn.disabled = true
++
++
+ func reveal_answer() -> void:
+ 	super.reveal_answer()
+-	var w = int(task.get("wrong", 0))
+-	if w < _tokens.size():
+-		_tokens[w].text = "%s → %s" % [task["tokens"][w], task.get("answer", "")]
+-		UIKit.set_chip_style(_tokens[w], UIKit.C_OK_L, UIKit.C_TEXT, UIKit.C_OK)
+-	_opts_box.visible = false
++	_show_corrected()
+--- v8/project/scripts/ui/drag_helper.gd
++++ v9/project/scripts/ui/drag_helper.gd
+@@ -18,7 +18,7 @@
+ var _grab_offset := Vector2.ZERO
+ var _moved := false
+ var _ghost_layer: CanvasLayer = null
+-var _ghost: PanelContainer = null
++var _ghost: Control = null
+ var _hovered_zone: Dictionary = {}
+ 
+ 
+@@ -90,33 +90,42 @@
+ 	_ghost_layer = CanvasLayer.new()
+ 	_ghost_layer.layer = 100
+ 	get_tree().root.add_child(_ghost_layer)
+-	_ghost = PanelContainer.new()
++	_ghost = Control.new()
+ 	_ghost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+-	var st = UIKit.sb_3d(Color("ffffff"), 18, 5, 16, 12, Color("5b6cff"), 3)
+-	_ghost.add_theme_stylebox_override("panel", st)
+ 	_ghost.size = rect.size
+-	_ghost.custom_minimum_size = rect.size
+-	_ghost.pivot_offset = rect.size * 0.5
+-	var txt = ""
+-	if _drag_card is Button:
+-		txt = (_drag_card as Button).text
+-	elif _drag_card.has_meta("drag_text"):
+-		txt = str(_drag_card.get_meta("drag_text"))
+-	var lbl = UIKit.label(txt, 24, UIKit.C_TEXT, "bold", HORIZONTAL_ALIGNMENT_CENTER)
+-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+-	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+-	_ghost.add_child(lbl)
++	_ghost_layer.add_child(_ghost)
++	# Copy the original visual, including its font, without scripts, signals or groups.
++	var visual = _drag_card.duplicate(0) as Control
++	visual.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	visual.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
++	visual.custom_minimum_size = Vector2.ZERO
++	visual.position = Vector2.ZERO
++	visual.size = _drag_card.size
++	visual.scale = rect.size / _drag_card.size
++	visual.rotation = 0.0
++	visual.modulate = Color.WHITE
++	if visual is BaseButton:
++		visual.disabled = false
++		visual.button_pressed = false
++	_ghost.add_child(visual)
++	_ignore_mouse(visual)
+ 	_ghost.position = gpos - _grab_offset
+-	_ghost.scale = Vector2(1.08, 1.08)
+-	_ghost_layer.add_child(_ghost)
+-
+-
+-func _update_ghost(gpos: Vector2, delta: Vector2) -> void:
++	_ghost.scale = Vector2.ONE
++
++
++func _ignore_mouse(node: Node) -> void:
++	if node is Control:
++		node.mouse_filter = Control.MOUSE_FILTER_IGNORE
++	for child in node.get_children():
++		_ignore_mouse(child)
++
++
++
++func _update_ghost(gpos: Vector2, _delta: Vector2) -> void:
+ 	if _ghost == null:
+ 		return
+ 	_ghost.position = gpos - _grab_offset
+-	if not Settings.reduce_motion:
+-		_ghost.rotation = deg_to_rad(clampf(delta.x / 22.0, -8.0, 8.0))
++	# Keep size and orientation stable under the finger in every task type.
+ 	var hit = _find_zone(gpos)
+ 	if hit.get("node") != _hovered_zone.get("node"):
+ 		_set_zone_hover(_hovered_zone, false)
+@@ -195,10 +204,12 @@
+ 		cb.call(on)
+ 
+ 
+-static func _bounce(c: Control, from_scale: float = 1.12) -> void:
+-	if Settings.reduce_motion or not is_instance_valid(c) or not c.is_inside_tree():
+-		return
+-	c.pivot_offset = c.size * 0.5
+-	c.scale = Vector2(from_scale, from_scale)
+-	var tw = c.create_tween()
+-	tw.tween_property(c, "scale", Vector2.ONE, 0.24).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
++static func _bounce(c: Control, _from_scale: float = 1.0) -> void:
++	if not is_instance_valid(c):
++		return
++	c.scale = Vector2.ONE
++
++
++func _notification(what: int) -> void:
++	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
++		_cancel_drag()
+--- v8/project/scripts/ui/ui_kit.gd
++++ v9/project/scripts/ui/ui_kit.gd
+@@ -334,10 +334,10 @@
+ 	if node is Control:
+ 		var c = node as Control
+ 		c.pivot_offset = c.size * 0.5
+-		c.scale = Vector2(0.88, 0.88)
++		c.scale = Vector2(0.98, 0.98)
+ 		c.modulate.a = 0.0
+ 		var tw = c.create_tween().set_parallel(true)
+-		tw.tween_property(c, "scale", Vector2.ONE, 0.28).set_delay(delay).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
++		tw.tween_property(c, "scale", Vector2.ONE, 0.22).set_delay(delay).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+ 		tw.tween_property(c, "modulate:a", 1.0, 0.2).set_delay(delay)
+ 
+ 
+--- v8/tools/content/common.py
++++ v9/tools/content/common.py
+@@ -102,9 +102,11 @@
+     return d
+ 
+ 
+-def fix(prompt, tokens, wrong_idx, correct, options, expl, hint=None, **kw):
++def fix(prompt, tokens, wrong_idx, correct, options, expl, hint=None, highlight_context=None, **kw):
+     d = _base("fix", prompt, expl, hint, **kw)
+     d["tokens"] = [str(t) for t in tokens]
++    if highlight_context is not None:
++        d["highlight_context"] = highlight_context
+     d["wrong"] = wrong_idx
+     d["answer"] = str(correct)
+     opts = [str(correct)] + [str(o) for o in options if str(o) != str(correct)]
+--- v8/tools/content/math_g2.py
++++ v9/tools/content/math_g2.py
+@@ -28,7 +28,7 @@
+     t.append(match("Соедини число и его запись словами.", [(11, "одиннадцать"), (14, "четырнадцать"), (17, "семнадцать"), (20, "двадцать")],
+                    "Числа второго десятка: одиннадцать — 11, четырнадцать — 14, семнадцать — 17, двадцать — 20.", "«…надцать» значит «на десяти»."))
+     t.append(inp("Сколько единиц в одном десятке?", 10, "Один десяток — это 10 единиц.", "Посчитай пальцы на двух руках."))
+-    t.append(fix("Найди ошибку в счёте.", ["15", "16", "18", "19"], 2, "17", ["14", "20"], "После 16 идёт 17, а не 18.", "Считай по одному."))
++    t.append(fix("Найди ошибку в счёте.", ["14", "15", "16", "18"], 3, "17", ["19", "20"], "После 16 идёт 17, а не 18.", "Считай по одному.", highlight_context=[2, 3]))
+     return t
+ 
+ 

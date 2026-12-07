@@ -1,0 +1,14 @@
+# Godot generated files
+project/.godot/
+project/build/
+*.tmp
+*.keystore
+*.jks
+__pycache__/
+*.pyc
+# local CI downloads
+/godot
+/godot.zip
+/templates.tpz
+/templates-unpacked/
+/reports/

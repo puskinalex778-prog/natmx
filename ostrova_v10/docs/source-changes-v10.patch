@@ -1,0 +1,327 @@
+--- v9/.github/workflows/android.yml
++++ v10/.github/workflows/android.yml
+@@ -82,6 +82,11 @@
+           XDG_DATA_HOME="$RUNNER_TEMP/ostrova-v9" timeout 180 ./godot --headless --path project res://tests/regression_v9.tscn 2>&1 | tee reports/regression-v9.log
+           grep -q 'V9 REGRESSIONS:.*failed 0' reports/regression-v9.log
+           if grep -E 'SCRIPT ERROR|Parse Error|V9 FAIL:' reports/regression-v9.log; then exit 1; fi
++      - name: Regression tests v10
++        run: |
++          XDG_DATA_HOME="$RUNNER_TEMP/ostrova-v10" timeout 180 ./godot --headless --path project res://tests/regression_v10.tscn 2>&1 | tee reports/regression-v10.log
++          grep -q 'V10 REGRESSIONS:.*failed 0' reports/regression-v10.log
++          if grep -E 'SCRIPT ERROR|Parse Error|V10 FAIL:' reports/regression-v10.log; then exit 1; fi
+       - name: Export test APK
+         env:
+           GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ runner.temp }}/debug.keystore
+@@ -89,12 +94,12 @@
+           GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+         run: |
+           mkdir -p project/build
+-          ./godot --headless --path project --export-debug Android build/ostrova-znaniy-v9.apk 2>&1 | tee reports/export.log
+-          test -s project/build/ostrova-znaniy-v9.apk
+-          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose project/build/ostrova-znaniy-v9.apk
++          ./godot --headless --path project --export-debug Android build/ostrova-znaniy-v10.apk 2>&1 | tee reports/export.log
++          test -s project/build/ostrova-znaniy-v10.apk
++          "$ANDROID_HOME/build-tools/35.0.1/apksigner" verify --verbose project/build/ostrova-znaniy-v10.apk
+       - uses: actions/upload-artifact@v4
+         with:
+-          name: ostrova-znaniy-v9-debug-apk
++          name: ostrova-znaniy-v10-debug-apk
+           path: project/build/*.apk
+           if-no-files-found: error
+       - uses: actions/upload-artifact@v4
+@@ -105,3 +110,4 @@
+             reports/
+             docs/validation_report.json
+             docs/package_check.json
++            docs/music-v10.json
+--- v9/check.sh
++++ v10/check.sh
+@@ -10,3 +10,4 @@
+ trap 'rm -rf "$TEST_DATA"' EXIT
+ XDG_DATA_HOME="$TEST_DATA/unit" "$GODOT_BIN" --headless --path project res://tests/unit_tests.tscn
+ XDG_DATA_HOME="$TEST_DATA/v9" "$GODOT_BIN" --headless --path project res://tests/regression_v9.tscn
++XDG_DATA_HOME="$TEST_DATA/v10" "$GODOT_BIN" --headless --path project res://tests/regression_v10.tscn
+--- v9/project/export_presets.cfg
++++ v10/project/export_presets.cfg
+@@ -23,10 +23,11 @@
+ architectures/arm64-v8a=true
+ architectures/x86=false
+ architectures/x86_64=false
+-version/code=5
+-version/name="1.4.0"
++version/code=6
++version/name="1.5.0"
+ package/unique_name="ru.ostrova.znaniy"
+ package/name="Острова Знаний"
++launcher_icons/main_192x192="res://icon.png"
+ package/signed=true
+ package/show_in_android_tv=false
+ package/show_in_app_library=true
+--- v9/project/project.godot
++++ v10/project/project.godot
+@@ -5,13 +5,15 @@
+ 
+ config/name="Острова Знаний"
+ config/description="Обучающая игра для 2–4 классов"
+-config/version="1.4.0"
+-run/main_scene="res://scenes/main.tscn"
++config/version="1.5.0"
++run/main_scene="res://scenes/boot.tscn"
+ config/features=PackedStringArray("4.6", "GL Compatibility")
+-config/icon="res://icon.svg"
++config/icon="res://icon.png"
+ config/quit_on_go_back=false
+-boot_splash/bg_color=Color(0.105, 0.149, 0.302, 1)
+-boot_splash/show_image=false
++boot_splash/bg_color=Color(0.984, 0.949, 0.863, 1)
++boot_splash/image="res://assets/art/boot/firefly_calculator.png"
++boot_splash/show_image=true
++boot_splash/use_filter=true
+ run/low_processor_mode=false
+ 
+ [autoload]
+--- v9/project/scripts/core/audio_manager.gd
++++ v10/project/scripts/core/audio_manager.gd
+@@ -8,6 +8,11 @@
+ 	"map": "res://assets/audio/music/map.ogg",
+ 	"lesson": "res://assets/audio/music/lesson.ogg",
+ 	"break": "res://assets/audio/music/break.ogg",
++	"math": "res://assets/audio/music/island_math.ogg",
++	"rus": "res://assets/audio/music/island_rus.ogg",
++	"world": "res://assets/audio/music/island_world.ogg",
++	"eng": "res://assets/audio/music/island_eng.ogg",
++	"read": "res://assets/audio/music/island_read.ogg",
+ }
+ const SFX := ["click", "correct", "wrong", "achievement", "star", "whoosh", "pop", "unlock", "chime", "step", "levelup", "tick", "sparkle"]
+ const SYNTH_SR := 22050
+@@ -16,6 +21,9 @@
+ var _music_b: AudioStreamPlayer
+ var _active: AudioStreamPlayer
+ var _current_track = ""
++var _music_fade: Tween
++var _paused = false
++var _music_cache = {}
+ var _sfx_players: Array[AudioStreamPlayer] = []
+ var _voice: AudioStreamPlayer
+ var _sfx_cache = {}
+@@ -148,36 +156,56 @@
+ 	AudioServer.set_bus_mute(AudioServer.get_bus_index("Speech"), not Settings.speech_on)
+ 
+ 
++func current_music() -> String:
++	return _current_track
++
++
++func music_subject(subject: String) -> void:
++	music(subject if subject in ["math", "rus", "world", "eng", "read"] else "lesson")
++
++
+ func music(track: String) -> void:
+ 	if track == _current_track:
+ 		return
+-	_current_track = track
+ 	var path: String = MUSIC.get(track, "")
+ 	if path == "" or not ResourceLoader.exists(path):
+ 		return
+-	var stream = load(path)
++	var stream = _music_cache.get(path)
++	if stream == null:
++		stream = load(path)
++		_music_cache[path] = stream
++	if stream == null:
++		return
+ 	if stream is AudioStreamOggVorbis:
+ 		stream.loop = true
++	if _music_fade and _music_fade.is_valid():
++		_music_fade.kill()
++	var old = _active
+ 	var next = _music_b if _active == _music_a else _music_a
++	next.stop()
+ 	next.stream = stream
+-	next.volume_db = -40.0
++	next.volume_db = -48.0
+ 	next.play()
+-	var tw = create_tween().set_parallel(true)
+-	tw.tween_property(next, "volume_db", 0.0, 1.2)
+-	if _active.playing:
+-		tw.tween_property(_active, "volume_db", -40.0, 1.2)
+-		var old = _active
+-		tw.chain().tween_callback(old.stop)
++	next.stream_paused = _paused
++	_current_track = track
+ 	_active = next
++	_music_fade = create_tween().set_parallel(true)
++	_music_fade.tween_property(next, "volume_db", 0.0, 1.0)
++	if old.playing:
++		_music_fade.tween_property(old, "volume_db", -48.0, 1.0)
++		_music_fade.chain().tween_callback(old.stop)
+ 
+ 
+ func stop_music() -> void:
++	if _music_fade and _music_fade.is_valid():
++		_music_fade.kill()
+ 	_current_track = ""
+ 	_music_a.stop()
+ 	_music_b.stop()
+ 
+ 
+ func pause_all(paused: bool) -> void:
++	_paused = paused
+ 	_music_a.stream_paused = paused
+ 	_music_b.stream_paused = paused
+ 
+--- v9/project/scripts/screens/achievements_screen.gd
++++ v10/project/scripts/screens/achievements_screen.gd
+@@ -3,6 +3,7 @@
+ 
+ 
+ func setup(_params: Dictionary) -> void:
++	Audio.music("menu")
+ 	make_layout("night", 28, 0.0)
+ 	Achievements.check_all()
+ 	root.add_child(UIKit.top_bar("🏆 Достижения", Router.back))
+--- v9/project/scripts/screens/break_screen.gd
++++ v10/project/scripts/screens/break_screen.gd
+@@ -16,6 +16,7 @@
+ var done_btn: Button
+ var skip_btn: Button
+ var _elapsed = 0.0
++var _return_music = "map"
+ var _pin = ""
+ var _pin_lbl: Label
+ 
+@@ -23,6 +24,7 @@
+ func _ready() -> void:
+ 	mouse_filter = Control.MOUSE_FILTER_STOP
+ 	Wellbeing.set_paused(true)
++	_return_music = Audio.current_music()
+ 	Audio.music("break")
+ 	var bg = Scenery.new("calm")
+ 	UIKit.full_rect(bg)
+@@ -212,9 +214,5 @@
+ func _close() -> void:
+ 	Wellbeing.break_taken()
+ 	Wellbeing.set_paused(false)
+-	var scr = Router.current_screen()
+-	if scr and scr.has_meta("learning") and scr.get_meta("learning"):
+-		Audio.music("lesson")
+-	else:
+-		Audio.music("map")
++	Audio.music(_return_music if _return_music != "" else "map")
+ 	queue_free()
+--- v9/project/scripts/screens/info_screen.gd
++++ v10/project/scripts/screens/info_screen.gd
+@@ -3,6 +3,7 @@
+ 
+ 
+ func setup(_params: Dictionary) -> void:
++	Audio.music("menu")
+ 	make_layout("sky", 28, 0.35)
+ 	root.add_child(UIKit.top_bar("ℹ️ Информация", Router.back))
+ 	var card = UIKit.panel(Color(1, 1, 1, 0.97), 26, 24)
+@@ -21,7 +22,7 @@
+ 	for line in [
+ 		"Шрифты Comfortaa и Noto Sans — SIL Open Font License 1.1.",
+ 		"Эмодзи Noto Color Emoji (Google) — SIL Open Font License 1.1.",
+-		"Персонажи, фоны и рисунки нарисованы программно специально для этой игры.",
++		"Новая иконка, фон загрузки и медали созданы с помощью ИИ; часть исходной графики и анимаций выполнена программно.",
+ 		"Музыка и звуковые эффекты синтезированы программно специально для этой игры.",
+ 		"Английская озвучка — синтезатор речи eSpeak NG (GPL v3; в игре — только сгенерированные аудиофайлы).",
+ 		"Игровой движок Godot Engine — лицензия MIT.",
+--- v9/project/scripts/screens/lesson_screen.gd
++++ v10/project/scripts/screens/lesson_screen.gd
+@@ -38,12 +38,12 @@
+ 	started_at = Time.get_unix_time_from_system()
+ 	queue = _build_queue(params)
+ 	make_layout("calm", 18, 0.0)
+-	Audio.music("lesson")
+ 	var subj = "math"
+ 	if topic_id != "":
+ 		subj = Content.topic_info(topic_id).get("subject", "math")
+ 	elif queue.size() > 0:
+ 		subj = str(queue[0].get("subject", "math"))
++	Audio.music_subject(subj)
+ 	var title = Content.topic_info(topic_id).get("title", "") if topic_id != "" else ("Работа над ошибками" if mode == "review" else "Задания от родителей")
+ 	var bar = UIKit.top_bar(title, Router.back)
+ 	progress = ProgressBar.new()
+--- v9/project/scripts/screens/mult_screen.gd
++++ v10/project/scripts/screens/mult_screen.gd
+@@ -24,7 +24,7 @@
+ func setup(_params: Dictionary) -> void:
+ 	set_meta("learning", true)
+ 	make_layout("calm", 20, 0.0)
+-	Audio.music("lesson")
++	Audio.music_subject("math")
+ 	root.add_child(UIKit.top_bar("✖️ Мастерская умножения", Router.back))
+ 	var body = UIKit.hbox(12)
+ 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+--- v9/project/scripts/screens/settings_screen.gd
++++ v10/project/scripts/screens/settings_screen.gd
+@@ -3,6 +3,7 @@
+ 
+ 
+ func setup(_params: Dictionary) -> void:
++	Audio.music("menu")
+ 	make_layout("sky", 28, 0.3)
+ 	root.add_child(UIKit.top_bar("⚙️ Настройки", Router.back))
+ 	var card = UIKit.panel(Color(1, 1, 1, 0.97), 26, 24)
+--- v9/project/scripts/screens/story_screen.gd
++++ v10/project/scripts/screens/story_screen.gd
+@@ -25,7 +25,6 @@
+ 	gd["story_step"] = step
+ 	Profiles.save_progress()
+ 	make_layout("night" if step >= route.size() else "calm", 24, 0.0)
+-	Audio.music("menu")
+ 	root.add_child(UIKit.top_bar("📖 %s · шаг %d из %d" % [Story.CHAPTERS[grade]["title"], mini(step + 1, route.size()), route.size()], Router.back))
+ 	if step >= route.size():
+ 		finale = true
+@@ -34,6 +33,10 @@
+ 	else:
+ 		topic_id = route[step]
+ 		lines = Story.lines_before(step, topic_id, grade)
++	if finale:
++		Audio.music("menu")
++	else:
++		Audio.music_subject(str(Content.topic_info(topic_id).get("subject", "math")))
+ 	var stage = UIKit.hbox(10)
+ 	stage.size_flags_vertical = Control.SIZE_EXPAND_FILL
+ 	hero = CharacterView.new(str(Profiles.current().get("avatar", "kid_a")), Vector2(220, 280))
+--- v9/project/scripts/screens/subject_screen.gd
++++ v10/project/scripts/screens/subject_screen.gd
+@@ -7,6 +7,7 @@
+ 
+ func setup(params: Dictionary) -> void:
+ 	subject = str(params.get("subject", "math"))
++	Audio.music_subject(subject)
+ 	make_layout("sky", 24, 0.25)
+ 	var grade = Profiles.current_grade()
+ 	root.add_child(UIKit.top_bar("%s %s" % [UIKit.SUBJECT_ICONS[subject], Content.SUBJECT_TITLES[subject]], Router.back))
+--- v9/tools/verify_package.py
++++ v10/tools/verify_package.py
+@@ -95,7 +95,25 @@
+     check('apksigner' in workflow, 'CI APK signing verification missing')
+     preset = configparser.ConfigParser(interpolation=None)
+     preset.read(PROJECT/'export_presets.cfg')
+-    check(preset['preset.0.options']['version/code'] == '5', 'Wrong Android version code')
++    check(preset['preset.0.options']['version/code'] == '6', 'Wrong Android version code')
++    boot = (PROJECT/'scripts/screens/boot_screen.gd').read_text()
++    settings = (PROJECT/'project.godot').read_text()
++    check('scenes/boot.tscn' in settings and 'config/icon="res://icon.png"' in settings, 'Boot scene/icon not configured')
++    check('load_threaded_get_status' in boot and 'Content._ensure_bank' in boot, 'Loading must reflect real work')
++    check('_ready_to_enter' in boot and '_main == null' in boot, 'Missing boot completion guard')
++    check((PROJECT/'icon.png').read_bytes().startswith(b'\x89PNG'), 'Launcher PNG missing')
++    audio = (PROJECT/'scripts/core/audio_manager.gd').read_text()
++    check('_music_fade.kill()' in audio and 'func music_subject' in audio, 'Music switching guards missing')
++    hashes = set()
++    import hashlib
++    for subject in ['math','rus','world','eng','read']:
++        data = (PROJECT/f'assets/audio/music/island_{subject}.ogg').read_bytes()
++        check(data.startswith(b'OggS'), f'OGG missing: {subject}')
++        hashes.add(hashlib.sha256(data).hexdigest())
++    check(len(hashes) == 5, 'Island music files must differ')
++    tracks = json.loads((ROOT/'docs/music-v10.json').read_text())['tracks']
++    check(len(tracks) == 8, 'Expected eight original themes')
++    check(all(t['duration_seconds'] > 30 and t['channels'] == 2 and t['peak_dbfs'] < -1 for t in tracks), 'Audio format/level check failed')
+     result = {'status': 'passed' if not errors else 'failed', 'checks': checks,
+               'errors': errors, 'task_count': task_count, 'reward_images': len(names),
+               'achievement_count': len(ids),
